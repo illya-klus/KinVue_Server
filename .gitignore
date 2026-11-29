@@ -19,3 +19,6 @@ test-results
 tmp
 /uploads/
 *.log
+
+# Generated local Rooms load measurements
+/reports/rooms-websocket*.json
