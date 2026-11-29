@@ -311,12 +311,42 @@ test(
         "room.presence_changed",
         (event) => event.userId === viewer && event.presence === "DISCONNECTED",
       );
+      const onlineCount = () =>
+        a.messages.filter(
+          (event) =>
+            event.type === "room.presence_changed" &&
+            event.userId === viewer &&
+            event.presence === "ONLINE",
+        ).length;
+      const onlineBeforeHeartbeat = onlineCount();
       reconnect.ws.send(
         JSON.stringify({ type: "room.heartbeat", roomId: publicRoom }),
       );
-      await a.next(
-        "room.presence_changed",
-        (event) => event.userId === viewer && event.presence === "ONLINE",
+      await until(() => onlineCount() > onlineBeforeHeartbeat);
+      const presenceCount = a.messages.filter(
+        (event) =>
+          event.type === "room.presence_changed" && event.userId === viewer,
+      ).length;
+      const heartbeatBefore = JSON.parse(
+        await redis.hget(`room:${publicRoom}:members`, viewer),
+      ).lastHeartbeatAt;
+      await delay(25);
+      reconnect.ws.send(
+        JSON.stringify({ type: "room.heartbeat", roomId: publicRoom }),
+      );
+      await until(
+        async () =>
+          JSON.parse(await redis.hget(`room:${publicRoom}:members`, viewer))
+            .lastHeartbeatAt > heartbeatBefore,
+      );
+      await delay(50);
+      assert.equal(
+        a.messages.filter(
+          (event) =>
+            event.type === "room.presence_changed" && event.userId === viewer,
+        ).length,
+        presenceCount,
+        "An ONLINE heartbeat updates liveness without broadcasting a false presence change",
       );
       const message = {
         type: "chat.message",

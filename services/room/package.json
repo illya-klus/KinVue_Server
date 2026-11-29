@@ -20,7 +20,8 @@
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "typecheck": "tsc --noEmit",
     "test:scaffold": "node --test test/scaffold.test.cjs",
-    "test:realtime": "pnpm build && node --test test/realtime.integration.test.cjs"
+    "test:realtime": "pnpm build && node --test test/realtime.integration.test.cjs",
+    "load:realtime": "pnpm build && node --max-old-space-size=512 ../../tests/load/rooms-websocket.cjs"
   },
   "dependencies": {
     "@kinvue/config": "workspace:*",
