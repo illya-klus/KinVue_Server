@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { readS3Settings, s3ClientSettings } from "@kinvue/config";
 import {
   GetObjectCommand,
   PutObjectCommand,
@@ -21,24 +22,9 @@ export class MediaAccessService {
     config: ConfigService,
     private readonly movies: MoviesRepository,
   ) {
-    const options = {
-      region: "us-east-1",
-      forcePathStyle: true,
-      credentials: {
-        accessKeyId: config.getOrThrow<string>("S3_ACCESS_KEY"),
-        secretAccessKey: config.getOrThrow<string>("S3_SECRET_KEY"),
-      },
-    };
-    this.storage = new S3Client({
-      ...options,
-      endpoint: config.getOrThrow<string>("S3_ENDPOINT"),
-    });
-    this.signer = new S3Client({
-      ...options,
-      endpoint:
-        config.get<string>("S3_PUBLIC_ENDPOINT") ??
-        config.getOrThrow<string>("S3_ENDPOINT"),
-    });
+    const s3 = readS3Settings((key) => config.get(key));
+    this.storage = new S3Client(s3ClientSettings(s3));
+    this.signer = new S3Client(s3ClientSettings(s3, true));
     this.bucket = config.getOrThrow<string>("S3_BUCKET");
   }
 

@@ -1,0 +1,6 @@
+# Run the demo stack on EC2: Caddy gets HTTPS certificates for the sslip.io names.
+services:
+  caddy:
+    ports:
+      - "80:80"
+      - "443:443"

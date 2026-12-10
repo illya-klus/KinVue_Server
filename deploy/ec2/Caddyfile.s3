@@ -1,0 +1,25 @@
+# One public entry point for the demo stack.
+# APP_SITE: web, API and Rooms WebSocket on one origin.
+# Media goes straight from the browser to AWS S3 (compose.demo.s3.yml).
+
+{$APP_SITE} {
+	encode gzip
+
+	@rooms_ws {
+		path /rooms
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	handle @rooms_ws {
+		reverse_proxy rooms:4014
+	}
+
+	handle /api/* {
+		reverse_proxy gateway:4000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}
+

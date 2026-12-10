@@ -1,0 +1,7 @@
+# Run the demo stack on a workstation: plain HTTP on localhost.
+# App: http://localhost:8080, signed media: http://localhost:8090.
+services:
+  caddy:
+    ports:
+      - "8080:8080"
+      - "8090:8090"

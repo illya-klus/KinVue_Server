@@ -14,6 +14,11 @@ Jira показує призначені Богдану задачі в усіх
 - Server PR #71 і #72 змерджені в `dev`: перший вирівняв шлях HttpOnly refresh-cookie на `/api/auth`, другий дозволив refresh для активного password `AuthIdentity` без legacy `AuthUser`. PR #75 додав санітизовані причини відмови refresh без логування секретів. Client PR #19 змерджений у `main`; CI run 45930331064: smoke і live-auth пройшли. Refresh тести 7/7, auth HTTP 14/14, typecheck пройшов.
 - Локальний `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` має нульові server/entrypoint binaries та падає з `exec format error`. Заміна на pinned `pgsty/silo` у Server PR #74 змерджена; CI пройшов health/private-bucket smoke та `pnpm --filter @kinvue/movie test:media`. Жоден user volume не видалявся.
 
+## Демо-деплой на AWS — 2026-12-11
+
+- Демо на одному EC2 описане кодом на AWS SDK: Spot-інстанс, бюджет $2 задає час життя, медіа в приватному S3 через роль інстансу, CD через GitHub OIDC і SSM. Див. [runbook](runbooks/ec2-demo-deploy.md), [журнал](log/2026-12-11.md).
+- У реальному AWS ще не запускалось: потрібні `aws login` і approve користувача. S3-режим сервісів перевірено тестами конфігу; живий бакет не перевірявся.
+
 ## Зроблено
 
 - Монорепозиторій pnpm, gateway і auth як окремі пакети.
