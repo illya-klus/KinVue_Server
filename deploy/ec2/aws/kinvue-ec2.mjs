@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // KinVue single-EC2 demo as code, with the AWS SDK v3. Cheapest setup that
-// still runs the whole stack: one 2 vCPU / 8 GiB Spot instance, media in S3,
+// still runs the whole stack: one instance (2 vCPU / 8 GiB Spot by default,
+// 4 vCPU / 16 GiB On-Demand with KINVUE_PRESET=demo-5d), media in S3,
 // no RDS, no load balancer, no NAT, no registry.
 //
+//   pnpm demo:aws preflight # read-only checks and the plan, creates nothing
 //   pnpm demo:aws cost      # what it would cost, launches nothing
 //   pnpm demo:aws up        # bucket, role, security group, instance
 //   pnpm demo:aws status    # bootstrap progress, URL, admin login
@@ -12,19 +14,25 @@
 //
 // Credentials come from the default AWS chain (AWS_PROFILE, env vars, SSO).
 // Options (env):
+//   KINVUE_PRESET                  demo-5d = On-Demand m7i-flex.xlarge, $40, 120 h
 //   AWS_REGION              us-east-1
 //   KINVUE_BUDGET_USD       2      hard ceiling for compute+IP+disk; sets the TTL
 //   KINVUE_TTL_HOURS        48     upper bound; the budget may cut it shorter
 //   KINVUE_CAPACITY         auto   auto (Spot, then On-Demand) | spot | on-demand
 //   KINVUE_INSTANCE_TYPE           force one type (skips the Spot price search)
+//   KINVUE_ON_DEMAND_PRICE         USD/h for a type or region not in the table
 //   KINVUE_STORAGE          s3     s3 | silo (S3-compatible server on the host)
 //   KINVUE_DISK_GB          30
 //   KINVUE_BUDGET_EMAIL            also create an AWS Budgets alert to this address
 //   KINVUE_KEEP_MEDIA       0      1 = `down` keeps the S3 bucket
-//   KINVUE_SERVER_REF dev, KINVUE_CLIENT_REF main, KINVUE_ADMIN_EMAIL
+//   KINVUE_SERVER_REF dev, KINVUE_CLIENT_REF main (branch or tag, pushed to
+//                           the public repos), KINVUE_ADMIN_EMAIL
 //   KINVUE_GITHUB_REPOS     illya-klus/KinVue_Server,illya-klus/KinVue_Client
+//                           (server first; the instance clones these)
 // Everything is tagged Project=kinvue-demo and named kinvue-demo*.
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import {
   AuthorizeSecurityGroupIngressCommand,
@@ -88,6 +96,21 @@ import {
   CreateBudgetCommand,
   DeleteBudgetCommand,
 } from "@aws-sdk/client-budgets";
+import {
+  MIN_TTL_HOURS,
+  ON_DEMAND_PRICE,
+  SPOT_CANDIDATES,
+  onDemandPrice,
+  onDemandType,
+  refInLsRemote,
+  renderBootstrap,
+  resolveConfig,
+  ttlFor as planTtl,
+  upSteps,
+  usd,
+  IPV4_PER_HOUR,
+  S3_ALLOWANCE,
+} from "./plan.mjs";
 
 const NAME = "kinvue-demo";
 const DEPLOY_ROLE = `${NAME}-deploy`;
@@ -97,58 +120,27 @@ const INLINE_POLICY = `${NAME}-access`;
 const GITHUB_OIDC = "token.actions.githubusercontent.com";
 
 const env = process.env;
-const region = env.AWS_REGION ?? env.AWS_DEFAULT_REGION ?? "us-east-1";
-const budgetUsd = Number(env.KINVUE_BUDGET_USD ?? 2);
-const maxTtlHours = Number(env.KINVUE_TTL_HOURS ?? 48);
-const capacity = env.KINVUE_CAPACITY ?? "auto";
-const forcedType = env.KINVUE_INSTANCE_TYPE;
-const storage = env.KINVUE_STORAGE ?? "s3";
-const diskGb = Number(env.KINVUE_DISK_GB ?? 30);
-const budgetEmail = env.KINVUE_BUDGET_EMAIL;
-const keepMedia = env.KINVUE_KEEP_MEDIA === "1";
-const serverRef = env.KINVUE_SERVER_REF ?? "dev";
-const clientRef = env.KINVUE_CLIENT_REF ?? "main";
-const adminEmail = env.KINVUE_ADMIN_EMAIL ?? "admin@kinvue.test";
-const githubRepos = (
-  env.KINVUE_GITHUB_REPOS ?? "illya-klus/KinVue_Server,illya-klus/KinVue_Client"
-)
-  .split(",")
-  .map((repo) => repo.trim())
-  .filter(Boolean);
-
-if (!["auto", "spot", "on-demand"].includes(capacity))
-  throw new Error("KINVUE_CAPACITY must be auto, spot or on-demand");
-if (!["s3", "silo"].includes(storage))
-  throw new Error("KINVUE_STORAGE must be s3 or silo");
-
-// x86, 2 vCPU, 8 GiB, not burstable (T-family "unlimited" credits cost extra
-// during image builds; "standard" credits throttle them to a crawl).
-const SPOT_CANDIDATES = [
-  "m5.large",
-  "m5a.large",
-  "m6i.large",
-  "m6a.large",
-  "m7i.large",
-  "m7a.large",
-];
-// On-Demand fallback. m7i-flex.large is allowed on the AWS Free plan, where
-// it is paid from the sign-up credits.
-const ON_DEMAND_TYPE = "m7i-flex.large";
-// us-east-1 Linux On-Demand USD/hour, used for estimates and the Spot cap.
-const ON_DEMAND_PRICE = {
-  "m5.large": 0.096,
-  "m5a.large": 0.086,
-  "m6i.large": 0.096,
-  "m6a.large": 0.0864,
-  "m7i.large": 0.1008,
-  "m7a.large": 0.11592,
-  "m7i-flex.large": 0.09576,
-  "c7i-flex.large": 0.08479,
-  "t3.large": 0.0832,
-};
-const IPV4_PER_HOUR = 0.005;
-const GP3_PER_GB_MONTH = 0.08;
-const S3_ALLOWANCE = 0.02; // a few GB for a few days plus requests
+let config;
+try {
+  config = resolveConfig(env);
+} catch (error) {
+  process.stderr.write(`Config error: ${error.message}\n`);
+  process.exit(1);
+}
+const {
+  region,
+  budgetUsd,
+  capacity,
+  forcedType,
+  storage,
+  diskGb,
+  budgetEmail,
+  keepMedia,
+  serverRef,
+  clientRef,
+  adminEmail,
+  githubRepos,
+} = config;
 
 const ec2 = new EC2Client({ region });
 const iam = new IAMClient({ region });
@@ -159,7 +151,6 @@ const budgets = new BudgetsClient({ region: "us-east-1" });
 
 const log = (message = "") => process.stdout.write(`${message}\n`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const usd = (value) => `$${value.toFixed(2)}`;
 const isMissing = (error) =>
   [
     "NoSuchEntity",
@@ -213,19 +204,10 @@ async function spotOffers() {
     .sort((a, b) => a.price - b.price);
 }
 
-function fixedHourly() {
-  return IPV4_PER_HOUR + (diskGb * GP3_PER_GB_MONTH) / 730;
-}
-
-function ttlFor(computePerHour) {
-  const hourly = computePerHour + fixedHourly();
-  const affordable = Math.floor((budgetUsd * 0.9 - S3_ALLOWANCE) / hourly);
-  return { hourly, ttl: Math.min(maxTtlHours, affordable) };
-}
+const ttlFor = (computePerHour) => planTtl(config, computePerHour);
 
 function describePlan(label, computePerHour) {
-  const { hourly, ttl } = ttlFor(computePerHour);
-  const total = hourly * ttl + (storage === "s3" ? S3_ALLOWANCE : 0);
+  const { hourly, ttl, total } = ttlFor(computePerHour);
   log(
     `${label}: compute ${usd(computePerHour)}/h + IPv4 ${usd(IPV4_PER_HOUR)}/h + ${diskGb} GB gp3 = ${usd(hourly)}/h`,
   );
@@ -251,8 +233,10 @@ async function cost() {
       );
     } else log("no Spot prices for the candidate types in this region");
   }
-  const type = forcedType ?? ON_DEMAND_TYPE;
-  describePlan(`On-Demand ${type}`, ON_DEMAND_PRICE[type] ?? 0.1);
+  if (capacity !== "spot") {
+    const type = onDemandType(config);
+    describePlan(`On-Demand ${type}`, onDemandPrice(config, type));
+  }
   if (storage === "s3") log(`S3 media: allowance ${usd(S3_ALLOWANCE)}.`);
 }
 
@@ -803,11 +787,11 @@ async function launchOptions(vpcId) {
     }
   }
   if (capacity !== "spot") {
-    const type = forcedType ?? ON_DEMAND_TYPE;
+    const type = onDemandType(config);
     options.push({
       label: `On-Demand ${type}`,
       type,
-      perHour: ON_DEMAND_PRICE[type] ?? 0.1,
+      perHour: onDemandPrice(config, type),
     });
   }
   if (!options.length) throw new Error("No launch option in this region.");
@@ -816,11 +800,14 @@ async function launchOptions(vpcId) {
 
 async function runInstance(option, base) {
   const { ttl } = ttlFor(option.perHour);
-  if (ttl < 4)
+  if (ttl < MIN_TTL_HOURS)
     throw new Error(
       `${option.label}: budget ${usd(budgetUsd)} buys only ${ttl} h. Raise KINVUE_BUDGET_USD.`,
     );
-  const userData = base.template.replaceAll("__TTL_HOURS__", String(ttl));
+  const userData = renderBootstrap(base.raw, {
+    ...base.values,
+    TTL_HOURS: ttl,
+  });
   for (let attempt = 1; ; attempt++) {
     try {
       const result = await ec2.send(
@@ -891,6 +878,138 @@ async function runInstance(option, base) {
   }
 }
 
+// ----------------------------------------------------------- preflight
+
+const run = promisify(execFile);
+
+// Does the public repo have this branch or tag? Credential helpers are off,
+// so a private repo fails here exactly as it would on the instance.
+async function checkRefs() {
+  const targets = [
+    { repo: config.serverRepo, ref: serverRef },
+    { repo: config.clientRepo, ref: clientRef },
+  ];
+  return Promise.all(
+    targets.map(async (target) => {
+      try {
+        const { stdout } = await run(
+          "git",
+          [
+            "-c",
+            "credential.helper=",
+            "ls-remote",
+            `https://github.com/${target.repo}.git`,
+            `refs/heads/${target.ref}`,
+            `refs/tags/${target.ref}`,
+          ],
+          {
+            timeout: 30_000,
+            env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+          },
+        );
+        return { ...target, ok: refInLsRemote(stdout, target.ref) };
+      } catch (error) {
+        return {
+          ...target,
+          ok: false,
+          detail: String(error?.stderr || error?.message || error)
+            .trim()
+            .split("\n")[0],
+        };
+      }
+    }),
+  );
+}
+
+// Read-only: nothing is created, changed or billed. `--no-aws` skips the AWS
+// calls (refs and the plan only).
+async function preflight() {
+  const withAws = !process.argv.includes("--no-aws");
+  const problems = [];
+  const ok = (message) => log(`  ok    ${message}`);
+  const fail = (message) => {
+    problems.push(message);
+    log(`  FAIL  ${message}`);
+  };
+  log(
+    `preflight${config.preset ? ` (preset ${config.preset})` : ""}: nothing is created`,
+  );
+
+  if (withAws) {
+    try {
+      const identity = await sts.send(new GetCallerIdentityCommand({}));
+      ok(`aws identity ${identity.Arn} (account ${identity.Account})`);
+      ok(`region ${region}, default VPC ${await defaultVpcId()}`);
+      ok(`ubuntu 24.04 ami ${await ubuntuAmi()}`);
+      const existing = await liveInstances();
+      if (existing.length)
+        fail(
+          `a demo already exists (${existing.map((i) => i.InstanceId).join(", ")}): run status or down first`,
+        );
+      else ok("no demo instance yet");
+    } catch (error) {
+      fail(
+        `aws: ${error?.name ?? "Error"}: ${error?.message ?? error} (run \`aws login\` or set AWS_PROFILE)`,
+      );
+    }
+  } else log("  skip  aws checks (--no-aws)");
+
+  for (const ref of await checkRefs()) {
+    if (ref.ok) ok(`github ${ref.repo}@${ref.ref}`);
+    else
+      fail(
+        `github ${ref.repo}@${ref.ref} not found${ref.detail ? `: ${ref.detail}` : ""} (push it, or the repo is private)`,
+      );
+  }
+
+  let option;
+  try {
+    option =
+      capacity === "on-demand"
+        ? {
+            label: `On-Demand ${onDemandType(config)}`,
+            perHour: onDemandPrice(config, onDemandType(config)),
+          }
+        : null;
+    if (!option && withAws) {
+      const offers = await spotOffers();
+      if (offers.length)
+        option = {
+          label: `Spot ${offers[0].type} in ${offers[0].zone}`,
+          perHour: offers[0].price,
+        };
+    }
+    option ??= {
+      label: `On-Demand ${onDemandType(config)} (upper bound; Spot not priced)`,
+      perHour: onDemandPrice(config, onDemandType(config)),
+    };
+    const plan = ttlFor(option.perHour);
+    if (plan.ttl < MIN_TTL_HOURS)
+      fail(
+        `budget ${usd(budgetUsd)} buys only ${plan.ttl} h of ${option.label}: raise KINVUE_BUDGET_USD`,
+      );
+    else
+      ok(
+        `budget ${usd(budgetUsd)}: ${option.label} ${usd(plan.hourly)}/h all-in -> ${plan.ttl} h (limited by ${plan.limitedBy}), about ${usd(plan.total)}`,
+      );
+  } catch (error) {
+    fail(error.message);
+  }
+
+  if (option) {
+    log("");
+    log("`pnpm demo:aws up` with the same variables will:");
+    upSteps(config, option).forEach((step, index) =>
+      log(`  ${index + 1}. ${step}`),
+    );
+  }
+  log("");
+  if (problems.length) {
+    log(`${problems.length} problem(s): fix them before \`up\`.`);
+    process.exitCode = 1;
+  } else log("Ready for `pnpm demo:aws up`.");
+}
+
 async function up() {
   const running = await liveInstances();
   if (running.length) {
@@ -898,6 +1017,18 @@ async function up() {
       `Demo already exists: ${running.map((i) => i.InstanceId).join(", ")}. Run status or down.`,
     );
   }
+  // The instance clones these refs; a missing one fails the bootstrap only
+  // minutes after everything was created and billed.
+  const refs = await checkRefs();
+  if (refs.some((ref) => !ref.ok))
+    throw new Error(
+      `Not on GitHub: ${refs
+        .filter((ref) => !ref.ok)
+        .map((ref) => `${ref.repo}@${ref.ref}`)
+        .join(
+          ", ",
+        )}. Push the branch or set KINVUE_SERVER_REF / KINVUE_CLIENT_REF.`,
+    );
   log(`region ${region}, budget ${usd(budgetUsd)}, media in ${storage}`);
   const vpcId = await defaultVpcId();
   const groupId = await ensureSecurityGroup(vpcId);
@@ -913,14 +1044,18 @@ async function up() {
   const base = {
     groupId,
     imageId: await ubuntuAmi(),
-    template: raw
-      .replaceAll("__REGION__", region)
-      .replaceAll("__PARAM_PREFIX__", PARAM_PREFIX)
-      .replaceAll("__SERVER_REF__", serverRef)
-      .replaceAll("__CLIENT_REF__", clientRef)
-      .replaceAll("__ADMIN_EMAIL__", adminEmail)
-      .replaceAll("__STORAGE__", storage)
-      .replaceAll("__S3_BUCKET__", bucket),
+    raw,
+    values: {
+      REGION: region,
+      PARAM_PREFIX,
+      SERVER_REF: serverRef,
+      CLIENT_REF: clientRef,
+      SERVER_REPO: config.serverRepo,
+      CLIENT_REPO: config.clientRepo,
+      ADMIN_EMAIL: adminEmail,
+      STORAGE: storage,
+      S3_BUCKET: bucket,
+    },
   };
 
   let launched;
@@ -1106,9 +1241,19 @@ async function down() {
 }
 
 const command = process.argv[2];
-const commands = { cost, up, status, deploy, "ci-role": ciRole, down };
+const commands = {
+  preflight,
+  cost,
+  up,
+  status,
+  deploy,
+  "ci-role": ciRole,
+  down,
+};
 if (!commands[command]) {
-  log("Usage: pnpm demo:aws <cost|up|status|deploy|ci-role|down>");
+  log(
+    "Usage: pnpm demo:aws <preflight [--no-aws]|cost|up|status|deploy|ci-role|down>",
+  );
   process.exit(1);
 }
 commands[command]().catch((error) => {

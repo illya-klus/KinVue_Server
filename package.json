@@ -20,14 +20,15 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "pnpm build:shared && pnpm -r --if-present test",
+    "test": "pnpm build:shared && pnpm -r --if-present test && pnpm test:deploy",
     "build": "pnpm -r build",
     "typecheck": "pnpm build:shared && pnpm -r typecheck",
     "build:contracts": "pnpm --filter @kinvue/contracts build",
     "typecheck:contracts": "pnpm typecheck",
     "prepare": "husky",
     "build:shared": "pnpm --filter \"./packages/**\" -r --if-present build",
-    "demo:aws": "node deploy/ec2/aws/kinvue-ec2.mjs"
+    "demo:aws": "node deploy/ec2/aws/kinvue-ec2.mjs",
+    "test:deploy": "node --test deploy/ec2/aws/plan.test.mjs"
   },
   "lint-staged": {
     "*.{js,ts}": [

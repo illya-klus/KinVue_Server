@@ -1,6 +1,6 @@
 #!/bin/bash
 # EC2 user data for the KinVue single-host demo (Ubuntu 24.04, runs as root).
-# deploy/ec2/aws/kinvue-ec2.mjs fills the __PLACEHOLDERS__ before launch.
+# deploy/ec2/aws/kinvue-ec2.mjs fills the placeholders (double underscores) before launch.
 # Progress goes to SSM Parameter Store under __PARAM_PREFIX__/ and to
 # /var/log/kinvue-bootstrap.log on the instance. Builds and restarts are in
 # deploy/ec2/deploy.sh, which CI/CD reuses for every later deploy.
@@ -11,6 +11,8 @@ REGION="__REGION__"
 PREFIX="__PARAM_PREFIX__"
 SERVER_REF="__SERVER_REF__"
 CLIENT_REF="__CLIENT_REF__"
+SERVER_REPO="__SERVER_REPO__" # owner/name on public GitHub
+CLIENT_REPO="__CLIENT_REPO__"
 TTL_HOURS="__TTL_HOURS__"
 ADMIN_EMAIL="__ADMIN_EMAIL__"
 STORAGE="__STORAGE__"     # s3 | silo
@@ -19,8 +21,26 @@ STEP="start"
 
 # Self-destruct: the instance is launched with shutdown behaviour "terminate",
 # so this removes the instance and its disk even if nobody runs `down`.
-# The TTL is derived from the budget by the launcher.
-shutdown -h "+$((TTL_HOURS * 60))" "KinVue demo TTL reached"
+# The TTL is derived from the budget by the launcher. A scheduled shutdown does
+# not survive a reboot, so cron re-arms it at boot and checks it every hour.
+if [ ! -f /etc/kinvue-expires-at ]; then
+  echo $(( $(date +%s) + TTL_HOURS * 3600 )) > /etc/kinvue-expires-at
+fi
+cat > /usr/local/sbin/kinvue-ttl <<'EOF'
+#!/bin/bash
+# Power off (= terminate) at the deadline in /etc/kinvue-expires-at.
+expires=$(cat /etc/kinvue-expires-at)
+left=$(( expires - $(date +%s) ))
+if [ "$left" -le 0 ]; then
+  shutdown -h now "KinVue demo TTL reached"
+else
+  shutdown -h "+$(( (left + 59) / 60 ))" "KinVue demo TTL reached"
+fi
+EOF
+chmod 755 /usr/local/sbin/kinvue-ttl
+printf '%s\n' '@reboot root /usr/local/sbin/kinvue-ttl' \
+  '17 * * * * root /usr/local/sbin/kinvue-ttl' > /etc/cron.d/kinvue-ttl
+/usr/local/sbin/kinvue-ttl
 
 put() { # name value [type]
   aws ssm put-parameter --region "$REGION" --name "$PREFIX/$1" --value "$2" \
@@ -31,7 +51,7 @@ trap 'put status "failed at: $STEP (see /var/log/kinvue-bootstrap.log)"' ERR
 
 export PATH="/snap/bin:$PATH"
 snap install aws-cli --classic
-put expires-at "$(date -u -d "+$TTL_HOURS hours" -Is)"
+put expires-at "$(date -u -d "@$(cat /etc/kinvue-expires-at)" -Is)"
 status "installing docker"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
@@ -49,7 +69,7 @@ EOF
 systemctl enable --now docker
 systemctl restart docker
 
-# Headroom for image builds and FFmpeg peaks on an 8 GB host.
+# Headroom for image builds and FFmpeg peaks (8 GB host; harmless on 16 GB).
 if [ ! -f /swapfile ]; then
   fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
   echo '/swapfile none swap sw 0 0' >> /etc/fstab
@@ -65,8 +85,8 @@ put app-url "https://$APP_HOST"
 
 status "cloning repositories"
 mkdir -p /opt/kinvue && cd /opt/kinvue
-[ -d KinVue_Server ] || git clone --depth 1 --branch "$SERVER_REF" https://github.com/illya-klus/KinVue_Server.git
-[ -d KinVue_Client ] || git clone --depth 1 --branch "$CLIENT_REF" https://github.com/illya-klus/KinVue_Client.git
+[ -d KinVue_Server ] || git clone --depth 1 --branch "$SERVER_REF" "https://github.com/$SERVER_REPO.git" KinVue_Server
+[ -d KinVue_Client ] || git clone --depth 1 --branch "$CLIENT_REF" "https://github.com/$CLIENT_REPO.git" KinVue_Client
 
 umask 077
 cat > /opt/kinvue/host.env <<EOF

@@ -60,11 +60,13 @@ done
 retry "${C[@]}" --profile tools build tools
 
 status "starting data plane"
+# retry: a fresh RabbitMQ volume can fail its first boot (.erlang.cookie
+# eacces) and comes up healthy after its restart; seen on a local stack.
 DATA=(postgres movie-postgres notifications-postgres rooms-postgres users-mongo rooms-redis rabbitmq meilisearch)
 if [ "$STORAGE" = "s3" ]; then
-  "${C[@]}" up -d --wait --wait-timeout 300 "${DATA[@]}"
+  retry "${C[@]}" up -d --wait --wait-timeout 300 "${DATA[@]}"
 else
-  "${C[@]}" up -d --wait --wait-timeout 300 "${DATA[@]}" minio
+  retry "${C[@]}" up -d --wait --wait-timeout 300 "${DATA[@]}" minio
   "${C[@]}" run --rm minio-init
 fi
 
