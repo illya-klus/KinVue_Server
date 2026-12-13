@@ -35,7 +35,7 @@
     "@kinvue/contracts": "workspace:*",
     "amqplib": "^0.10.9",
     "@nestjs/config": "^12.0.0",
-    "mongodb": "^6.20.0"
+    "mongodb": "^7.8.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
