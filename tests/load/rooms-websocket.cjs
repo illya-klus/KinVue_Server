@@ -16,6 +16,7 @@ const { ConfigService } = requireRoom("@nestjs/config");
 const { WebSocketReservation } = requireRoom("./dist/websocket-reservation");
 const { RoomJwtService } = requireRoom("./dist/realtime/room-jwt.service");
 const { RoomRealtimeStore } = requireRoom("./dist/realtime/room-store");
+const { RoomsRedisReadiness } = requireRoom("./dist/health.controller");
 const { RoomsService } = requireRoom("./dist/rooms.service");
 const { generateKeyPair, exportJWK, SignJWT } = requireJwt("jose");
 const CLIENTS = 1000,
@@ -36,9 +37,9 @@ function stats(values, thresholdMs) {
     p95Ms: percentile(sorted, 0.95),
     p99Ms: percentile(sorted, 0.99),
     maxMs: sorted.at(-1) ?? null,
-    overThreshold: sorted.filter((value) => value > thresholdMs).length,
+    overThreshold: sorted.filter((value) => value >= thresholdMs).length,
     p95WithinThreshold:
-      sorted.length > 0 && percentile(sorted, 0.95) <= thresholdMs,
+      sorted.length > 0 && percentile(sorted, 0.95) < thresholdMs,
   };
 }
 async function until(check, timeoutMs = 10_000) {
@@ -57,7 +58,8 @@ async function main() {
     process.env.ROOMS_LOAD_REPORT ??
       resolve(root, "reports/rooms-websocket.json"),
   );
-  const instances = [],
+  const realtimeClients = [],
+    instances = [],
     peers = [],
     rounds = new Map(),
     playback = [],
@@ -122,8 +124,13 @@ async function main() {
       markAccepted: async () => {},
       revokeForRoom: async () => {},
     };
-    const rooms = new RoomsService(redis, invites),
-      store = new RoomRealtimeStore(redis, invites);
+    const rooms = new RoomsService(redis, invites);
+    const realtime = new RoomsRedisReadiness(
+      new ConfigService({ REDIS_URL: `redis://127.0.0.1:${port}` }),
+    );
+    realtime.client.on("error", () => {});
+    realtimeClients.push(realtime);
+    const store = new RoomRealtimeStore(realtime.client, invites);
     const token = async (user) =>
       new SignJWT({ scopes: [] })
         .setProtectedHeader({ alg: "RS256", kid: "isolated-load" })
@@ -145,7 +152,7 @@ async function main() {
         config,
         new RoomJwtService(config),
         store,
-        { client: redis, ping: () => redis.ping() },
+        realtime,
       );
       await instance.onApplicationBootstrap();
       instances.push(instance);
@@ -273,9 +280,6 @@ async function main() {
         );
         throw error;
       }
-      for (const group of groups) rounds.delete(`${group.room}:${sequence}`);
-      for (const [id, round] of rounds)
-        if (batch.includes(round)) rounds.delete(id);
       const remaining = start + sequence * ROUND_MS - performance.now();
       if (remaining > 0) await delay(remaining);
     }
@@ -328,8 +332,8 @@ async function main() {
       duplicates === 0 &&
       playback.length === expected &&
       chat.length === expected &&
-      result.playback.p95WithinThreshold &&
-      result.chat.p95WithinThreshold;
+      result.playback.overThreshold === 0 &&
+      result.chat.overThreshold === 0;
     if (!result.passed)
       failure = new Error(
         "Local Rooms load thresholds or delivery checks failed; inspect the report",
@@ -353,6 +357,7 @@ async function main() {
     eventLoop.disable();
     for (const peer of peers) peer.ws.terminate();
     for (const instance of instances) await instance.onApplicationShutdown();
+    for (const realtime of realtimeClients) realtime.onApplicationShutdown();
     redis?.disconnect();
     if (jwks) await new Promise((resolve) => jwks.close(resolve));
     docker(["stop", container]);

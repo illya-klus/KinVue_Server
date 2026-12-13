@@ -11,6 +11,7 @@ const WebSocket = require("ws");
 const { ConfigService } = require("@nestjs/config");
 const { WebSocketReservation } = require("../dist/websocket-reservation");
 const { RoomJwtService } = require("../dist/realtime/room-jwt.service");
+const { RoomsRedisReadiness } = require("../dist/health.controller");
 const { RoomRealtimeStore } = require("../dist/realtime/room-store");
 const { RoomsService } = require("../dist/rooms.service");
 const jwtRequire = createRequire(
@@ -77,6 +78,10 @@ test(
       maxRetriesPerRequest: 1,
     });
     redis.on("error", () => {});
+    const realtime = new RoomsRedisReadiness(
+      new ConfigService({ REDIS_URL: `redis://127.0.0.1:${port}` }),
+    );
+    realtime.client.on("error", () => {});
     let jwksServer;
     const instances = [],
       connections = [];
@@ -133,7 +138,7 @@ test(
         revokeForRoom: async () => {},
       };
       const rooms = new RoomsService(redis, invites);
-      const store = new RoomRealtimeStore(redis, invites);
+      const store = new RoomRealtimeStore(realtime.client, invites);
       for (let i = 0; i < 2; i++) {
         const config = new ConfigService({
           ROOMS_WS_PORT: 0,
@@ -146,7 +151,7 @@ test(
           config,
           new RoomJwtService(config),
           store,
-          { client: redis, ping: () => redis.ping() },
+          realtime,
         );
         await instance.onApplicationBootstrap();
         instances.push(instance);
@@ -516,7 +521,7 @@ test(
         restartConfig,
         new RoomJwtService(restartConfig),
         store,
-        { client: redis, ping: () => redis.ping() },
+        realtime,
       );
       instances[0] = replacement;
       await replacement.onApplicationBootstrap();
@@ -535,6 +540,7 @@ test(
     } finally {
       for (const peer of connections) peer.ws.terminate();
       for (const instance of instances) await instance.onApplicationShutdown();
+      realtime.onApplicationShutdown();
       redis.disconnect();
       if (jwksServer) await new Promise((resolve) => jwksServer.close(resolve));
       docker(["stop", name]);

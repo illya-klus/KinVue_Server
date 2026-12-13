@@ -117,3 +117,7 @@ Sprint 2 Users здано: [Server PR #27 у dev](https://github.com/illya-klus/
 ## Sprint 7: локальна перевірка, 2026-11-29
 
 Sprint 5 (#67/#16) і Sprint 6 (#68/#17) злиті в Server/Client, CI базових гілок успішні. Додано 1000-socket навантажувальний сценарій KIN-262 і regression для heartbeat без зайвих presence broadcasts. p95 після виправлення: playback 499 мс / межа 200; chat 618 мс / межа 500. KIN-262 лишається відкритою. Cloud PG/MongoDB/bucket/CDN/signing відкладено користувачем; ресурсів не створювали. [Runbook](runbooks/rooms-load-sprint-7.md).
+
+## KIN-262, 2026-12-13
+
+У [Server PR #79](https://github.com/illya-klus/KinVue_Server/pull/79) увімкнено групування Redis-команд. Два локальні прогони на 1 000 сокетів вклались у 200/500 мс для всіх доставок. У повторному прогоні максимуми 197,7 мс playback і 274,4 мс chat. Докази та команда запуску в [runbook](runbooks/rooms-load-sprint-7.md).
