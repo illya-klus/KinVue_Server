@@ -6,7 +6,8 @@ describe("NotificationsRepository", () => {
     const db = {
       query: jest
         .fn()
-        .mockResolvedValueOnce({ rowCount: 1, rows: [{ event_id: "e1" }] }),
+        // The atomic insert wrote nothing: the event id was already recorded.
+        .mockResolvedValueOnce({ rowCount: 0, rows: [] }),
     } as unknown as DatabaseService;
     const repo = new NotificationsRepository(db);
     const outcome = await repo.insertNotificationIfNewEvent({

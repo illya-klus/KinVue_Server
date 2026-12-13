@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   Inject,
   Injectable,
   ServiceUnavailableException,
@@ -56,7 +57,12 @@ export class RegistrationSagaService {
         }
       }
     } catch (error) {
-      if (error instanceof ServiceUnavailableException) {
+      // 503 after the retries (decision 0021) and 409 (username taken, Users
+      // created nothing) both release the email: the person can try again.
+      if (
+        error instanceof ServiceUnavailableException ||
+        error instanceof ConflictException
+      ) {
         await this.identities.compensateRegistration(userId);
       }
       throw error;

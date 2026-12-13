@@ -13,6 +13,8 @@ import { NotificationsRepository } from "../../database/notifications.repository
 
 type AuthedRequest = Request & { callerUserId: string };
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Controller("notifications")
 @UseGuards(CallerUserGuard)
 export class NotificationsController {
@@ -39,6 +41,10 @@ export class NotificationsController {
     @Req() request: AuthedRequest,
     @Param("notificationId") notificationId: string,
   ) {
+    // The column is UUID: any other value would be a Postgres error (500).
+    if (!UUID.test(notificationId)) {
+      throw new NotFoundException("Notification not found");
+    }
     const updated = await this.notifications.markRead(
       request.callerUserId,
       notificationId,
