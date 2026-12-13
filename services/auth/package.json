@@ -29,7 +29,7 @@
     "test:refresh-sessions": "pnpm build && node --test test/refresh-sessions.test.cjs",
     "test:refresh-rotation": "pnpm build && node --test test/refresh-rotation.test.cjs",
     "test:refresh": "pnpm build && node --test test/refresh-sessions.test.cjs test/refresh-rotation.test.cjs",
-    "test:auth-http": "pnpm build && node --test test/auth-login.test.cjs test/auth-registration.test.cjs",
+    "test:auth-http": "pnpm build && node --test test/auth-login.test.cjs test/auth-registration.test.cjs test/conflict-reasons.test.cjs",
     "test:registration-input": "pnpm build && node --test test/registration-input.test.cjs",
     "test:registration-integration": "pnpm build && node --test test/registration-saga.integration.test.cjs",
     "test:admin-grant": "pnpm build && node --test test/admin-grant.test.cjs",

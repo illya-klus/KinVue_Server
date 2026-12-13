@@ -1,5 +1,6 @@
 import { ConflictException, Injectable } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service.js";
+import { registrationConflict } from "./registration-conflicts.js";
 
 @Injectable()
 export class AuthIdentityRepository {
@@ -19,7 +20,10 @@ export class AuthIdentityRepository {
       );
     } catch (error) {
       if (this.isDuplicateEmail(error)) {
-        throw new ConflictException("Email is already registered");
+        throw registrationConflict(
+          "EMAIL_TAKEN",
+          "Email is already registered",
+        );
       }
       throw error;
     }

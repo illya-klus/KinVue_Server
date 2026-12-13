@@ -96,6 +96,20 @@ Ubuntu 24.04 з Docker. Самознищення: `shutdown` за TTL плюс c
 
 Назовні відкриті лише 80 і 443. SSH немає: shell через SSM Session Manager. Prometheus і Grafana не запускаються (профіль `observability`).
 
+### Ліміти запитів на демо
+
+Gateway рахує спроби входу й реєстрації за IP (ключ: перша адреса `X-Forwarded-For`, яку ставить Caddy), вікно 60 с; невдалі спроби теж рахуються. Типові значення лишаються безпечними: реєстрація 3/хв, вхід 5/хв. На демо глядачі часто сидять за однією Wi-Fi/NAT, тому `compose.demo.yml` ставить реєстрацію 30/хв і вхід 60/хв. Змінити без правки файлу (у `/opt/kinvue/demo.env` або в оточенні локального стека) і перезапустити лише gateway:
+
+| Змінна                                | Типово | Демо |
+| ------------------------------------- | ------ | ---- |
+| `RATE_LIMIT_REGISTER_PER_MINUTE`      | 3      | 30   |
+| `RATE_LIMIT_LOGIN_PER_MINUTE`         | 5      | 60   |
+| `RATE_LIMIT_SEARCH_PER_MINUTE`        | 60     | —    |
+| `RATE_LIMIT_ROOMS_PER_MINUTE`         | 30     | —    |
+| `RATE_LIMIT_AUTHENTICATED_PER_MINUTE` | 300    | —    |
+
+Значення — ціле від 1 до 100000; інше значення зупиняє старт gateway (ліміт не вимикається тихо). Після реєстрації клієнт одразу входить тим самим паролем, тож одна реєстрація витрачає і одну спробу входу.
+
 [`bootstrap.sh`](../../deploy/ec2/bootstrap.sh) (user data) ставить Docker, swap 4 ГБ, клонує `KINVUE_SERVER_REF` (типово `dev`) і `KINVUE_CLIENT_REF` (типово `main`) з репозиторіїв `KINVUE_GITHUB_REPOS`, генерує всі паролі та RSA-ключ JWT (`/opt/kinvue/demo.env`, лише на інстансі) і викликає [`deploy.sh`](../../deploy/ec2/deploy.sh): збірка образів по черзі, міграції, старт. Потім створює адміна. Хід і пароль адміна — в SSM Parameter Store `/kinvue-demo/*`.
 
 ## Команди

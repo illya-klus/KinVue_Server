@@ -4,6 +4,7 @@ import {
   AppError,
   HTTP_STATUS,
   errorResponse,
+  isErrorReason,
   type ErrorCode,
 } from "../src/index.ts";
 
@@ -42,4 +43,26 @@ test("unexpected errors and INTERNAL details never reach the caller", () => {
       body: { code: "INTERNAL", message: "Internal server error" },
     });
   }
+});
+test("a known conflict reason is exposed; unknown reasons are dropped", () => {
+  assert.deepEqual(
+    errorResponse(
+      new AppError("CONFLICT", "That email is already registered", {
+        reason: "EMAIL_TAKEN",
+      }),
+    ).body,
+    {
+      code: "CONFLICT",
+      reason: "EMAIL_TAKEN",
+      message: "That email is already registered",
+    },
+  );
+  assert.equal(isErrorReason("USERNAME_TAKEN"), true);
+  assert.equal(isErrorReason("SQL_23505"), false);
+  const unknown = new AppError("CONFLICT", "x", {
+    reason: "SQL_23505" as never,
+  });
+  assert.equal("reason" in errorResponse(unknown).body, false);
+  const internal = new AppError("INTERNAL", "x", { reason: "EMAIL_TAKEN" });
+  assert.equal("reason" in errorResponse(internal).body, false);
 });

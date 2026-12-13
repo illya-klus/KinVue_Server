@@ -1,10 +1,10 @@
 import {
   BadGatewayException,
-  ConflictException,
   Injectable,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { registrationConflict } from "./registration-conflicts.js";
 
 export interface CreateUserProfileInput {
   userId: string;
@@ -36,7 +36,7 @@ export class UsersProfileClient {
     }
 
     if (response.status === 409) {
-      throw new ConflictException("Username is already taken");
+      throw registrationConflict("USERNAME_TAKEN", "Username is already taken");
     }
     if (response.status === 503) {
       throw new ServiceUnavailableException(

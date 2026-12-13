@@ -85,4 +85,19 @@ integration("NotificationsRepository persistence", () => {
     expect(outcomes.filter((o) => o === "created")).toHaveLength(1);
     expect(await repository.listForRecipient(recipientId)).toHaveLength(1);
   });
+
+  it("counts every unread notification, beyond the 50-item page", async () => {
+    const recipientId = randomUUID();
+    for (let i = 0; i < 55; i += 1) {
+      await repository.insertNotificationIfNewEvent(event(recipientId));
+    }
+    const page = await repository.listForRecipient(recipientId);
+    expect(page).toHaveLength(50);
+    expect(await repository.countUnread(recipientId)).toBe(55);
+    expect(
+      await repository.markRead(recipientId, page[0]!.notification_id),
+    ).toBe(true);
+    expect(await repository.countUnread(recipientId)).toBe(54);
+    expect(await repository.countUnread(randomUUID())).toBe(0);
+  });
 });

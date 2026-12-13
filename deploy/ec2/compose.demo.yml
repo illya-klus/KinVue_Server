@@ -76,6 +76,10 @@ services:
       ORIGINS: ${APP_ORIGIN:?set APP_ORIGIN}
       AUTH_GRPC_URL: auth:50051
       AUTH_SERVICE_URL: http://auth:4001
+      # Demo audience often shares one NAT/Wi-Fi; production defaults stay 3/5.
+      # Failed attempts still count. See doc/runbooks/ec2-demo-deploy.md.
+      RATE_LIMIT_REGISTER_PER_MINUTE: ${RATE_LIMIT_REGISTER_PER_MINUTE:-30}
+      RATE_LIMIT_LOGIN_PER_MINUTE: ${RATE_LIMIT_LOGIN_PER_MINUTE:-60}
     depends_on:
       auth:
         condition: service_healthy

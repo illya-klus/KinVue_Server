@@ -50,6 +50,17 @@ export class NotificationsRepository {
     return result.rows;
   }
 
+  /** Unread total for the bell; the list itself is capped (listForRecipient). */
+  public async countUnread(recipientId: string): Promise<number> {
+    const result = await this.db.query<{ unread: string }>(
+      `SELECT count(*) AS unread
+       FROM notifications
+       WHERE recipient_id = $1 AND read_at IS NULL`,
+      [recipientId],
+    );
+    return Number(result.rows[0]?.unread ?? 0);
+  }
+
   public async markRead(
     recipientId: string,
     notificationId: string,

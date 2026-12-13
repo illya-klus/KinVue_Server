@@ -36,3 +36,33 @@ describe("NotificationsController.markRead", () => {
     );
   });
 });
+
+describe("NotificationsController.list", () => {
+  const request = {
+    callerUserId: "550e8400-e29b-41d4-a716-446655440001",
+  } as never;
+
+  it("reports the unread total separately from the capped page (D4)", async () => {
+    // Before: the client counted unread items inside the 50-item page only.
+    const rows = Array.from({ length: 50 }, (_, i) => ({
+      notification_id: `id-${i}`,
+      recipient_id: "550e8400-e29b-41d4-a716-446655440001",
+      type: "ROOM_INVITED",
+      payload: {},
+      read_at: null,
+      created_at: new Date(0),
+    }));
+    const listForRecipient = jest.fn().mockResolvedValue(rows);
+    const countUnread = jest.fn().mockResolvedValue(73);
+    const controller = new NotificationsController({
+      listForRecipient,
+      countUnread,
+    } as unknown as NotificationsRepository);
+    const result = await controller.list(request);
+    expect(result.items).toHaveLength(50);
+    expect(result.unreadCount).toBe(73);
+    expect(countUnread).toHaveBeenCalledWith(
+      "550e8400-e29b-41d4-a716-446655440001",
+    );
+  });
+});

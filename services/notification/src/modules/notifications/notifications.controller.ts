@@ -22,10 +22,12 @@ export class NotificationsController {
 
   @Get()
   public async list(@Req() request: AuthedRequest) {
-    const rows = await this.notifications.listForRecipient(
-      request.callerUserId,
-    );
+    const [rows, unreadCount] = await Promise.all([
+      this.notifications.listForRecipient(request.callerUserId),
+      this.notifications.countUnread(request.callerUserId),
+    ]);
     return {
+      unreadCount,
       items: rows.map((row) => ({
         id: row.notification_id,
         type: row.type,
