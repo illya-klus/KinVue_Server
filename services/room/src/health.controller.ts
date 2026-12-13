@@ -40,6 +40,7 @@ export class RoomsRedisReadiness
     this.client = new Redis(config.getOrThrow<string>("REDIS_URL"), {
       lazyConnect: true,
       enableOfflineQueue: false,
+      enableAutoPipelining: true,
       maxRetriesPerRequest: 0,
       connectTimeout: 1500,
       commandTimeout: 1500,
