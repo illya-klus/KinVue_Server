@@ -32,7 +32,7 @@ PUBLIC_HOST=kinvue.example.org ACME_EMAIL=operator@example.org bash infra/hosted
 
 `bootstrap-vm.sh` ставить Docker Engine з Compose, додає 4 ГБ swap, робить сусідній checkout Client з `main`, створює `~/kinvue-hosted.env` з правами `0600` і викликає `deploy.sh`. Паролі, токени й RSA ключ він генерує на VM через `openssl`. Наявний файл середовища скрипт не перезаписує, бо томи баз створені з цими секретами. `--env-only` лише створює файл. Без `GOOGLE_CLIENT_ID` у середовищі запуску скрипт пише заглушку: Auth стартує, а Google-вхід не працює, доки оператор не впише чинний ідентифікатор.
 
-Запасний хост для демо — VM з 2 vCPU і 8 ГБ RAM на студентських кредитах Azure, якщо OCI не виділить потужність до 2026-12-15. Стек і ці кроки ті самі. У мережі VM так само потрібні TCP 80 і 443.
+З 2026-12-14 демо працює на запасному хості: VM Azure for Students `Standard_B2as_v2` з 2 vCPU і 8 ГБ RAM у Sweden Central. Стек і ці кроки ті самі, у мережі VM відкриті TCP 80 і 443. Перша збірка образів на Premium SSD P10 тривала близько 30 хвилин; на Standard SSD крок `pnpm deploy` для Auth не завершився за сім хвилин.
 
 Якщо файл середовища вже готовий, з кореня Server на VM:
 
