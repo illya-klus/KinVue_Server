@@ -1,0 +1,30 @@
+{
+  "name": "@kinvue/contracts",
+  "version": "1.0.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "proto"
+  ],
+  "scripts": {
+    "generate": "node scripts/generate.cjs",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.4.0",
+    "protobufjs": "^8.8.0",
+    "ts-proto": "^2.12.1",
+    "protoc": "36.2.0"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.14.0",
+    "@grpc/grpc-js": "^1.14.4",
+    "@nestjs/microservices": "^12.0.1",
+    "rxjs": "^7.8.2",
+    "zod": "^4.0.0"
+  }
+}
