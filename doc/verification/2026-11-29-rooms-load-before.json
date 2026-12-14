@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "ticket": "KIN-262",
+  "recordedAt": "2026-11-29T17:37:30.034Z",
+  "environment": {
+    "platform": "win32",
+    "node": "v24.22.3",
+    "topology": "one local Node process: 2 real Rooms listeners + 1000 load clients; isolated Redis 7; fixture JWKS",
+    "productionBenchmark": false
+  },
+  "clientsAtStart": 1000,
+  "clientsAtEnd": 1000,
+  "rooms": 50,
+  "membersPerRoom": 20,
+  "durationMs": 65011.24010000001,
+  "rounds": 13,
+  "expectedSamplesPerChannel": 13000,
+  "heartbeat": {
+    "configuredIntervalMs": 30000,
+    "emissionsPerClient": 2,
+    "measuredIntervalsMs": [30023.27380000001]
+  },
+  "playback": {
+    "samples": 13000,
+    "thresholdMs": 200,
+    "p50Ms": 217.19559999999183,
+    "p95Ms": 1671.906799999997,
+    "p99Ms": 1782.3304000000062,
+    "maxMs": 1806.9472999999998,
+    "overThreshold": 7822,
+    "p95WithinThreshold": false
+  },
+  "chat": {
+    "samples": 13000,
+    "thresholdMs": 500,
+    "p50Ms": 232.75220000000263,
+    "p95Ms": 1671.9032000000007,
+    "p99Ms": 1782.3273999999947,
+    "maxMs": 1806.9807,
+    "overThreshold": 1996,
+    "p95WithinThreshold": false
+  },
+  "missed": 0,
+  "duplicates": 0,
+  "protocolErrors": 0,
+  "jwksRequests": 2,
+  "eventLoopDelayMs": {
+    "p95": 20.840447,
+    "max": 1308.622847
+  },
+  "rssBytes": 135966720,
+  "passed": false
+}

@@ -1,0 +1,32 @@
+{
+	email {$ACME_EMAIL}
+	default_sni {$PUBLIC_HOST}
+}
+
+https://{$PUBLIC_HOST} {
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+
+	handle /api/* {
+		reverse_proxy gateway:4000
+	}
+
+	@roomSocket {
+		path /rooms
+		header Upgrade websocket
+	}
+	handle @roomSocket {
+		reverse_proxy rooms:4014
+	}
+
+	handle /kinvue-media/* {
+		reverse_proxy minio:9000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}

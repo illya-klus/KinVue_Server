@@ -50,10 +50,13 @@ const command =
 if not member or member.presence=='LEFT' then return reject('MEMBERSHIP_REQUIRED') end
 local action=ARGV[3]; local roomId=redis.call('HGET',KEYS[1],'id')
 if action=='room.heartbeat' or action=='room.leave' then
+ local previousPresence=member.presence
  member.presence=action=='room.leave' and 'LEFT' or 'ONLINE';member.lastHeartbeatAt=now
  redis.call('HSET',KEYS[2],ARGV[1],result(member))
  touch()
- publish({type='room.presence_changed',roomId=roomId,userId=ARGV[1],presence=member.presence,role=member.role})
+ if previousPresence~=member.presence then
+  publish({type='room.presence_changed',roomId=roomId,userId=ARGV[1],presence=member.presence,role=member.role})
+ end
  return result({ok=true})
 end
 if action=='room.play' or action=='room.pause' or action=='room.seek' then

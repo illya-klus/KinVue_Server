@@ -90,3 +90,7 @@ Rooms WS на 4014 /rooms перевіряє access через JWKS Auth, авт
 ## Приватне медіа у Sprint 5
 
 Джерело: стан репозиторію 2026-11-25. Movie серіалізує multipart lifecycle у власній PostgreSQL, зберігає transcode job у наявному outbox і публікує з RabbitMQ confirm. Maintenance прибирає multipart старше 24 годин. Наявний catalog media-access доповнений приватними session manifests із підписами master, variant і segment URI на 600 секунд. HTTP API повертає JSON, медіабайти віддає S3. Web зберігає завершені частини, поновлює URL і HLS access та звільняє player при виході. Див. [runbook Sprint 5](runbooks/media-sprint-5.md). Хмарний CDN і декодування FFmpeg цим етапом не підтверджені.
+
+### Heartbeat, 2026-11-29
+
+ONLINE→ONLINE heartbeat оновлює Redis liveness timestamp і TTL без `room.presence_changed`. Перехід DISCONNECTED→ONLINE та leave продовжують публікувати presence; інтервал 30 с і політика рішення 0022 незмінні.
