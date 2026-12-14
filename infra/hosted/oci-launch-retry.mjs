@@ -147,7 +147,7 @@ export function createApi(creds, transport = httpsTransport) {
       headers,
       body: payload,
     });
-    let data = null;
+    let data;
     try {
       data = res.text ? JSON.parse(res.text) : null;
     } catch {
