@@ -6,7 +6,7 @@
 
 Підготовлено конфігурацію для Oracle Always Free з Server `dev` та Client `main`. [Runbook](runbooks/oracle-always-free.md) описує міграції, HTTPS, прямий ingress до Rooms WebSocket і підписані медіазапити до S3. Очікуємо доступ до OCI для розгортання й перевірки публічного URL.
 
-OCI у Frankfurt відповів Out of host capacity в усіх зонах. Додано `infra/hosted/oci-launch-retry.mjs`, який повторює створення VM. Проти OCI його ще не запускали: потрібен API ключ оператора. VM і публічного URL немає. Демо потрібне 2026-12-15, запасний хост не обрано.
+OCI у Frankfurt відповів Out of host capacity в усіх зонах. Додано `infra/hosted/oci-launch-retry.mjs`, який повторює створення VM. Проти OCI його ще не запускали: потрібен API ключ оператора. VM і публічного URL немає. Демо потрібне 2026-12-15. Запасний хост — VM на кредитах Azure for Students; підписки й VM ще немає. `infra/hosted/bootstrap-vm.sh` готує VM і запускає стек, на VM його ще не запускали.
 
 ## Поточний зріз — 2026-11-27
 
