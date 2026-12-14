@@ -36,6 +36,12 @@ export function loadEnvironmentConfig<S extends z.ZodType>(
 }
 
 export { port } from "./schemas/base.ts";
+export {
+  readS3Settings,
+  s3ClientSettings,
+  type S3ClientSettings,
+  type S3Settings,
+} from "./schemas/s3.ts";
 import { authConfigSchema } from "./schemas/auth.ts";
 import { usersConfigSchema } from "./schemas/users.ts";
 import { movieConfigSchema } from "./schemas/movie.ts";

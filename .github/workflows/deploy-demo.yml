@@ -1,0 +1,69 @@
+name: Deploy demo
+
+# CD for the single-EC2 demo (doc/runbooks/ec2-demo-deploy.md).
+# After CI passes on dev, the tested commit is rebuilt and restarted on the
+# running demo instance through SSM. No instance running = nothing happens.
+# Needs repository variables AWS_DEPLOY_ROLE_ARN and AWS_REGION, created by
+# `pnpm demo:aws ci-role` (GitHub OIDC, no AWS keys in GitHub). Without them
+# the job is skipped.
+#
+# workflow_run fires only once this file is on the default branch (main).
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [dev]
+  workflow_dispatch:
+    inputs:
+      server_ref:
+        description: KinVue_Server branch, tag or SHA (empty = keep current)
+        default: dev
+      client_ref:
+        description: KinVue_Client branch, tag or SHA (empty = keep current)
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: kinvue-demo-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      vars.AWS_DEPLOY_ROLE_ARN != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Checkout deploy tool
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Deploy to the demo instance
+        env:
+          SERVER_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.server_ref || github.event.workflow_run.head_sha }}
+          CLIENT_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.client_ref || '' }}
+        run: node deploy/ec2/aws/kinvue-ec2.mjs deploy "$SERVER_REF" "$CLIENT_REF"

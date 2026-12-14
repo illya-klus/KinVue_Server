@@ -10,6 +10,9 @@ import {
   gatewayConfigSchema,
   usersConfigSchema,
   movieConfigSchema,
+  transcodeWorkerConfigSchema,
+  readS3Settings,
+  s3ClientSettings,
   z,
 } from "../src/index.ts";
 
@@ -125,5 +128,61 @@ test("auth validates database protocol and gateway parses CORS origins", () => {
         ORIGINS: "http://localhost:5173,",
       }),
     ConfigError,
+  );
+});
+
+test("S3: AWS mode needs only a bucket; keys go in pairs", () => {
+  const worker = {
+    RABBITMQ_URL: "amqp://localhost",
+    MOVIE_SERVICE_URL: "http://movie:4003",
+    S3_BUCKET: "kinvue-media",
+  };
+  const aws = loadConfig(transcodeWorkerConfigSchema, {
+    ...worker,
+    S3_ENDPOINT: "",
+    S3_ACCESS_KEY: "",
+    S3_SECRET_KEY: "",
+    S3_REGION: "eu-central-1",
+    S3_FORCE_PATH_STYLE: "false",
+  });
+  const awsClient = s3ClientSettings(
+    readS3Settings((key) => (aws as Record<string, unknown>)[key]),
+  );
+  assert.deepEqual(awsClient, {
+    region: "eu-central-1",
+    forcePathStyle: false,
+  });
+
+  const local = loadConfig(transcodeWorkerConfigSchema, {
+    ...worker,
+    S3_ENDPOINT: "http://minio:9000",
+    S3_PUBLIC_ENDPOINT: "http://localhost:9000",
+    S3_ACCESS_KEY: "kinvue",
+    S3_SECRET_KEY: "kinvue-secret",
+  });
+  const settings = readS3Settings(
+    (key) => (local as Record<string, unknown>)[key],
+  );
+  assert.equal(s3ClientSettings(settings).endpoint, "http://minio:9000");
+  assert.equal(
+    s3ClientSettings(settings, true).endpoint,
+    "http://localhost:9000",
+  );
+  assert.equal(s3ClientSettings(settings).forcePathStyle, true);
+  assert.equal(s3ClientSettings(settings).region, "us-east-1");
+  assert.deepEqual(s3ClientSettings(settings).credentials, {
+    accessKeyId: "kinvue",
+    secretAccessKey: "kinvue-secret",
+  });
+
+  assert.throws(
+    () =>
+      loadConfig(transcodeWorkerConfigSchema, {
+        ...worker,
+        S3_ACCESS_KEY: "only-one",
+      }),
+    (error: Error & { fields: string[] }) =>
+      error.fields.includes("S3_ACCESS_KEY") &&
+      error.fields.includes("S3_SECRET_KEY"),
   );
 });

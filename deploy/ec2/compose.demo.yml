@@ -1,0 +1,218 @@
+# Single-host demo stack: the root docker-compose.yml plus this override.
+# Everything runs on one machine behind Caddy. Only Caddy publishes ports
+# (see compose.demo.local.yml or compose.demo.ec2.yml).
+#
+# Required variables (env file): APP_SITE, APP_ORIGIN, ROOMS_WS_URL,
+# JWT_REFRESH_SECRET, AUTH_JWT_PRIVATE_KEY plus everything that .env.example
+# already defines. Media in Silo also needs S3_SITE and S3_PUBLIC_ENDPOINT;
+# media in AWS S3 adds compose.demo.s3.yml instead. See doc/runbooks/ec2-demo-deploy.md.
+
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${AUTH_POSTGRES_PASSWORD:-kinvue}
+    ports: !reset []
+  notifications-postgres:
+    ports: !reset []
+  movie-postgres:
+    ports: !reset []
+  rooms-postgres:
+    ports: !reset []
+  users-mongo:
+    ports: !reset []
+  rooms-redis:
+    ports: !reset []
+  rabbitmq:
+    ports: !reset []
+  meilisearch:
+    environment:
+      MEILI_ENV: production
+    ports: !reset []
+  # One-shot bucket setup: run explicitly (`run --rm minio-init`), so that
+  # `up --wait` does not treat its exit as a failure.
+  minio-init:
+    profiles:
+      - storage-init
+  minio:
+    environment:
+      # Browser PUT/GET of signed URLs comes from the app origin.
+      MINIO_API_CORS_ALLOW_ORIGIN: ${APP_ORIGIN:?set APP_ORIGIN}
+    ports: !reset []
+  # Not part of the demo host: save memory. Start with --profile observability.
+  prometheus:
+    profiles:
+      - observability
+  grafana:
+    profiles:
+      - observability
+
+  auth:
+    build:
+      context: .
+      dockerfile: services/auth/Dockerfile
+    image: kinvue_server-auth
+    container_name: kinvue-auth
+    environment:
+      DATABASE_URL: postgresql://kinvue:${AUTH_POSTGRES_PASSWORD:-kinvue}@postgres:5432/kinvue
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-demo.example.invalid}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET}
+      AUTH_JWT_KEY_ID: ${AUTH_JWT_KEY_ID:-demo-1}
+      AUTH_JWT_PRIVATE_KEY: ${AUTH_JWT_PRIVATE_KEY:?set AUTH_JWT_PRIVATE_KEY}
+      AUTH_HTTP_PORT: "4001"
+      AUTH_HTTP_HOST: 0.0.0.0
+      AUTH_GRPC_URL: 0.0.0.0:50051
+      USERS_INTERNAL_URL: http://users:4002
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - kinvue-edge
+    restart: unless-stopped
+    profiles:
+      - apps
+
+  gateway:
+    environment:
+      ORIGINS: ${APP_ORIGIN:?set APP_ORIGIN}
+      AUTH_GRPC_URL: auth:50051
+      AUTH_SERVICE_URL: http://auth:4001
+      # Demo audience often shares one NAT/Wi-Fi; production defaults stay 3/5.
+      # Failed attempts still count. See doc/runbooks/ec2-demo-deploy.md.
+      RATE_LIMIT_REGISTER_PER_MINUTE: ${RATE_LIMIT_REGISTER_PER_MINUTE:-30}
+      RATE_LIMIT_LOGIN_PER_MINUTE: ${RATE_LIMIT_LOGIN_PER_MINUTE:-60}
+    depends_on:
+      auth:
+        condition: service_healthy
+    ports: !reset []
+
+  users:
+    ports: !reset []
+
+  movie:
+    environment:
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-}
+    ports: !reset []
+
+  rooms:
+    environment:
+      AUTH_SERVICE_URL: http://auth:4001
+    depends_on:
+      auth:
+        condition: service_healthy
+    ports: !reset []
+
+  notification:
+    ports: !reset []
+
+  transcode-worker:
+    ports: !reset []
+
+  web:
+    build:
+      context: ${CLIENT_DIR:-../KinVue_Client}
+      # Inline so the web repo needs no deploy files. Only the listed paths are
+      # copied: local node_modules, .next and .env* never enter the image.
+      dockerfile_inline: |
+        FROM node:24-alpine AS build
+        WORKDIR /app
+        RUN corepack enable
+        COPY package.json pnpm-lock.yaml ./
+        RUN pnpm install --frozen-lockfile
+        COPY next.config.ts tsconfig.json postcss.config.mjs eslint.config.mjs next-env.d.ts ./
+        COPY public ./public
+        COPY src ./src
+        ARG NEXT_PUBLIC_GATEWAY_URL
+        ARG NEXT_PUBLIC_ROOMS_WS_URL
+        ENV NEXT_TELEMETRY_DISABLED=1
+        RUN pnpm build
+
+        FROM node:24-alpine
+        WORKDIR /app
+        ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
+        COPY --from=build --chown=node:node /app /app
+        USER node
+        EXPOSE 3000
+        CMD ["node_modules/.bin/next", "start", "-H", "0.0.0.0", "-p", "3000"]
+      args:
+        NEXT_PUBLIC_GATEWAY_URL: ${APP_ORIGIN:?set APP_ORIGIN}
+        NEXT_PUBLIC_ROOMS_WS_URL: ${ROOMS_WS_URL:?set ROOMS_WS_URL}
+    image: kinvue_server-web
+    container_name: kinvue-web
+    networks:
+      - kinvue-edge
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    profiles:
+      - apps
+
+  caddy:
+    image: caddy:2.10-alpine
+    container_name: kinvue-caddy
+    environment:
+      APP_SITE: ${APP_SITE:?set APP_SITE}
+      S3_SITE: ${S3_SITE:-}
+    volumes:
+      - ./deploy/ec2/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      gateway:
+        condition: service_healthy
+      rooms:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - kinvue-edge
+    restart: unless-stopped
+    profiles:
+      - apps
+
+  # One-off tasks: migrations and the demo admin. Runs inside the Compose
+  # network, so the host needs only Docker (no Node, no published DB ports).
+  tools:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM node:24-bookworm-slim
+        WORKDIR /repo
+        RUN corepack enable
+        COPY . .
+        RUN pnpm install --frozen-lockfile && pnpm build:shared \
+          && pnpm --filter @kinvue/auth build && pnpm --filter @kinvue/movie build
+    image: kinvue_server-tools
+    environment:
+      DATABASE_URL: postgresql://kinvue:${AUTH_POSTGRES_PASSWORD:-kinvue}@postgres:5432/kinvue
+      AUTH_DATABASE_URL: postgresql://kinvue:${AUTH_POSTGRES_PASSWORD:-kinvue}@postgres:5432/kinvue
+      MOVIE_DATABASE_URL: postgresql://${MOVIE_POSTGRES_USER}:${MOVIE_POSTGRES_PASSWORD}@movie-postgres:5432/${MOVIE_POSTGRES_DB}
+      GATEWAY_URL: http://gateway:4000
+      ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:-admin@kinvue.test}
+      ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME:-kinvue_admin}
+      ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
+    networks:
+      - kinvue-edge
+    command:
+      [
+        "sh",
+        "-c",
+        "pnpm --filter @kinvue/auth migrate:deploy && pnpm --filter @kinvue/movie migrate:deploy",
+      ]
+    profiles:
+      - tools
+
+volumes:
+  caddy-data:
+  caddy-config:

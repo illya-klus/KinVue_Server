@@ -1,5 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { readS3Settings, s3ClientSettings } from "@kinvue/config";
 import {
   GetObjectCommand,
   PutObjectCommand,
@@ -19,15 +20,9 @@ export class HlsTranscodeService {
   private readonly s3: S3Client;
 
   constructor(private readonly config: ConfigService) {
-    this.s3 = new S3Client({
-      endpoint: this.config.getOrThrow<string>("S3_ENDPOINT"),
-      region: "us-east-1",
-      credentials: {
-        accessKeyId: this.config.getOrThrow<string>("S3_ACCESS_KEY"),
-        secretAccessKey: this.config.getOrThrow<string>("S3_SECRET_KEY"),
-      },
-      forcePathStyle: true,
-    });
+    this.s3 = new S3Client(
+      s3ClientSettings(readS3Settings((key) => this.config.get(key))),
+    );
   }
 
   public async transcode(job: MediaTranscodeJob): Promise<string> {

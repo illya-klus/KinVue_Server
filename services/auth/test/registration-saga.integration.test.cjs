@@ -105,7 +105,7 @@ test(
       const [
         { AuthIdentityRepository },
         { RegistrationSagaService },
-        { ServiceUnavailableException },
+        { ServiceUnavailableException, ConflictException },
       ] = await Promise.all([
         import("../dist/modules/auth/auth-identity.repository.js"),
         import("../dist/modules/auth/registration-saga.service.js"),
@@ -120,6 +120,8 @@ test(
         async createProfile(input) {
           profileAttempts.push(input.userId);
           if (mode === "unavailable") throw new ServiceUnavailableException();
+          if (mode === "username-taken")
+            throw new ConflictException("Username is already taken");
           profileStore.add(input.userId);
           if (mode === "lost-response" && profileAttempts.length === 1) {
             throw new ServiceUnavailableException();
@@ -243,6 +245,34 @@ test(
           assert.equal(rows.rows.length, 1);
           assert.equal(rows.rows[0].status, "ACTIVE");
           assert.equal(profileStore.has(rows.rows[0].user_id), true);
+        },
+      );
+
+      await t.test(
+        "taken username releases the email so the same person can retry",
+        async () => {
+          // Users answers 409 for a taken username. Before the fix the
+          // identity stayed PROFILE_CREATING and kept the email: the retry with
+          // a free username failed with "Email is already registered".
+          mode = "username-taken";
+          profileAttempts = [];
+          await assert.rejects(
+            register("retry-name@example.com", "taken_name"),
+            { status: 409, message: "Username is already taken" },
+          );
+          assert.equal(profileAttempts.length, 1);
+          const row = await state(profileAttempts[0]);
+          assert.equal(row.status, "COMPENSATED");
+          assert.equal(row.email, null);
+          assert.equal(row.password_hash, null);
+
+          mode = "success";
+          const retried = await register("retry-name@example.com", "free_name");
+          assert.equal(retried.status, "ACTIVE");
+          assert.equal(
+            (await state(retried.userId)).email,
+            "retry-name@example.com",
+          );
         },
       );
 

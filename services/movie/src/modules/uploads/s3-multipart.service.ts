@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { readS3Settings, s3ClientSettings } from "@kinvue/config";
 import {
   AbortMultipartUploadCommand,
   HeadObjectCommand,
@@ -22,26 +23,9 @@ export class S3MultipartService {
 
   constructor(private readonly config: ConfigService) {
     this.bucket = this.config.getOrThrow<string>("S3_BUCKET");
-    this.s3 = new S3Client({
-      endpoint: this.config.getOrThrow<string>("S3_ENDPOINT"),
-      region: "us-east-1",
-      credentials: {
-        accessKeyId: this.config.getOrThrow<string>("S3_ACCESS_KEY"),
-        secretAccessKey: this.config.getOrThrow<string>("S3_SECRET_KEY"),
-      },
-      forcePathStyle: true,
-    });
-    this.signer = new S3Client({
-      endpoint:
-        this.config.get<string>("S3_PUBLIC_ENDPOINT") ??
-        this.config.getOrThrow<string>("S3_ENDPOINT"),
-      region: "us-east-1",
-      forcePathStyle: true,
-      credentials: {
-        accessKeyId: this.config.getOrThrow<string>("S3_ACCESS_KEY"),
-        secretAccessKey: this.config.getOrThrow<string>("S3_SECRET_KEY"),
-      },
-    });
+    const s3 = readS3Settings((key) => this.config.get(key));
+    this.s3 = new S3Client(s3ClientSettings(s3));
+    this.signer = new S3Client(s3ClientSettings(s3, true));
   }
 
   public async createMultipartUpload(
