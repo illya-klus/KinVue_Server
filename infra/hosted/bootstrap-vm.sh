@@ -22,6 +22,14 @@ write_env() {
     printf 'Reusing %s\n' "$env_file"
     return
   fi
+  # A rebuilt VM restores the same secrets from the vault when one is named.
+  if [[ -n ${KINVUE_KEY_VAULT:-} ]]; then
+    local pulled=0
+    bash "$repo/infra/hosted/keyvault-env.sh" pull "$env_file" || pulled=$?
+    if [[ $pulled == 0 ]]; then return; fi
+    # Only "no such secret" may lead to new secrets; any other failure stops.
+    if [[ $pulled != 3 ]]; then exit "$pulled"; fi
+  fi
   local jwt_key
   jwt_key=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null |
     awk '{printf "%s\\n", $0}')
@@ -61,6 +69,9 @@ GRAFANA_ADMIN_PASSWORD=$(secret 16)
 EOF
   )
   printf 'Wrote %s\n' "$env_file"
+  if [[ -n ${KINVUE_KEY_VAULT:-} ]]; then
+    bash "$repo/infra/hosted/keyvault-env.sh" push "$env_file"
+  fi
 }
 
 install_docker() {
