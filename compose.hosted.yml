@@ -1,0 +1,154 @@
+# Apply after docker-compose.yml on a dedicated VM with Docker Compose >= 2.24.4.
+x-hosted-auth-db: &auth-db postgresql://kinvue:${AUTH_POSTGRES_PASSWORD:?required}@postgres:5432/kinvue
+x-hosted-movie-db: &movie-db postgresql://${MOVIE_POSTGRES_USER:?required}:${MOVIE_POSTGRES_PASSWORD:?required}@movie-postgres:5432/${MOVIE_POSTGRES_DB:?required}
+
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${AUTH_POSTGRES_PASSWORD:?required}
+  notifications-postgres:
+    ports: !reset []
+  rooms-postgres:
+    ports: !reset []
+  movie-postgres:
+    ports: !reset []
+  users-mongo:
+    ports: !reset []
+  rooms-redis:
+    ports: !reset []
+  rabbitmq:
+    ports: !reset []
+  meilisearch:
+    ports: !reset []
+    environment:
+      MEILI_ENV: production
+  minio:
+    ports: !reset []
+  prometheus:
+    ports: !reset []
+    extra_hosts: !reset []
+    volumes:
+      - ./infra/hosted/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+  grafana:
+    ports: !reset []
+  users:
+    ports: !reset []
+  movie:
+    ports: !reset []
+    environment:
+      S3_PUBLIC_ENDPOINT: ${WEB_ORIGIN:?required}
+  rooms:
+    ports: !reset []
+    environment:
+      AUTH_SERVICE_URL: http://auth:4001
+    depends_on:
+      auth:
+        condition: service_healthy
+  notification:
+    ports: !reset []
+  transcode-worker:
+    ports: !reset []
+  gateway:
+    ports: !reset []
+    environment:
+      ORIGINS: ${WEB_ORIGIN:?required}
+      AUTH_GRPC_URL: auth:50051
+      AUTH_SERVICE_URL: http://auth:4001
+    depends_on:
+      auth:
+        condition: service_healthy
+  auth:
+    profiles: [apps]
+    build:
+      context: .
+      dockerfile: services/auth/Dockerfile
+    environment:
+      DATABASE_URL: *auth-db
+      AUTH_HTTP_HOST: 0.0.0.0
+      AUTH_HTTP_PORT: "4001"
+      AUTH_GRPC_URL: 0.0.0.0:50051
+      USERS_INTERNAL_URL: http://users:4002
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?required}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?required}
+      JWT_ISSUER: ${JWT_ISSUER:-kinvue-auth}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-kinvue}
+      AUTH_JWT_KEY_ID: ${AUTH_JWT_KEY_ID:?required}
+      AUTH_JWT_PRIVATE_KEY: ${AUTH_JWT_PRIVATE_KEY:?required}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      users:
+        condition: service_healthy
+    networks: [kinvue-data, kinvue-edge]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4001/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+  migrations:
+    profiles: [ops]
+    build:
+      context: .
+      dockerfile: services/auth/Dockerfile
+      target: build
+    environment:
+      AUTH_DATABASE_URL: *auth-db
+      MOVIE_DATABASE_URL: *movie-db
+    networks: [kinvue-data]
+    command:
+      [
+        "sh",
+        "-ec",
+        "pnpm --filter @kinvue/auth migrate:deploy && pnpm --filter @kinvue/movie migrate:deploy",
+      ]
+  web:
+    profiles: [apps]
+    build:
+      context: ${KINVUE_CLIENT_DIR:?required}
+      args:
+        NEXT_PUBLIC_GATEWAY_URL: ${WEB_ORIGIN:?required}
+        NEXT_PUBLIC_ROOMS_WS_URL: ${ROOMS_WS_PUBLIC_URL:?required}
+      dockerfile_inline: |
+        FROM node:24-bookworm-slim
+        WORKDIR /app
+        RUN corepack enable
+        COPY package.json pnpm-lock.yaml ./
+        RUN pnpm install --frozen-lockfile
+        COPY src ./src
+        COPY public ./public
+        COPY next.config.ts tsconfig.json postcss.config.mjs ./
+        ARG NEXT_PUBLIC_GATEWAY_URL
+        ARG NEXT_PUBLIC_ROOMS_WS_URL
+        RUN pnpm build && chown -R node:node /app/.next
+        ENV NODE_ENV=production
+        USER node
+        CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0"]
+    networks: [kinvue-edge]
+    restart: unless-stopped
+  ingress:
+    profiles: [apps]
+    image: caddy:2.11-alpine
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?required}
+      ACME_EMAIL: ${ACME_EMAIL:?required}
+    ports:
+      - "80:80"
+      - "443:443"
+    networks: [kinvue-edge]
+    volumes:
+      - ./infra/hosted/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ingress-data:/data
+      - ingress-config:/config
+    restart: unless-stopped
+
+volumes:
+  ingress-data:
+  ingress-config:
