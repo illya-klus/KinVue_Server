@@ -8,9 +8,33 @@
 2. На окремій VM зробіть сусідні checkout репозиторіїв: `KinVue_Server` з `dev` та `KinVue_Client` з `main`. Запишіть SHA обох. У цьому checkout Docker запускає Next.js з джерел клієнтського репозиторію.
 3. Створіть файл середовища поза git за `infra/hosted/hosted.env.example` з правами `0600`. Значення `PUBLIC_HOST`, `WEB_ORIGIN` і `ROOMS_WS_PUBLIC_URL` мають використовувати один хост. Отримайте чинний `GOOGLE_CLIENT_ID` з конфігурації проєкту, щоб зберегти підтримку Google-входу. Окремо згенеруйте кожен пароль і токен (наприклад, `openssl rand -hex 32`) та RSA ключ від 2048 біт. Вставте ключ як один рядок з літеральним `\n` між рядками PEM, узятий в одинарні лапки. Тримайте облікові дані оператора в погодженому сховищі секретів.
 
+## Якщо OCI відповідає Out of host capacity
+
+Безплатна потужність Ampere A1 у домашньому регіоні не гарантована. `infra/hosted/oci-launch-retry.mjs` повторює запит, доки OCI не виділить VM. Скрипт працює на Node 24 без залежностей і підписує запити API ключем оператора.
+
+1. У консолі OCI створіть API ключ користувача. Приватний ключ і файл `~/.oci/config` з профілем `DEFAULT` тримайте поза git. У `key_file` вкажіть повний шлях до ключа.
+2. Перевірте доступ без створення ресурсів: `node infra/hosted/oci-launch-retry.mjs --check`.
+3. Запустіть `node infra/hosted/oci-launch-retry.mjs` і лишіть процес працювати.
+
+Перший запуск створює VCN, internet gateway, маршрут і публічну підмережу та відкриває TCP 80 і 443. Потім скрипт раз на три хвилини проходить усі зони доступності. Він зупиняється, коли VM з назвою `kinvue-demo` вже існує, і не створює другу. Відповіді про квоту чи права завершують роботу з помилкою. Публічну адресу скрипт пише в `~/.oci/kinvue-instance.json`, журнал спроб — у `~/.oci/kinvue-launch.log`.
+
+Типові значення: 2 OCPU, 12 ГБ RAM, 100 ГБ диска, Ubuntu 24.04. Їх змінюють `KINVUE_OCI_OCPUS`, `KINVUE_OCI_MEMORY_GB`, `KINVUE_OCI_BOOT_GB` і `KINVUE_OCI_UBUNTU_VERSION`. Публічний SSH ключ береться з `KINVUE_OCI_SSH_PUBLIC_KEY_FILE`, типово `~/.ssh/kinvue-oci-ed25519.pub`. `KINVUE_OCI_SSH_CIDR` звужує вхід SSH до адреси оператора. Без нього діє типове правило OCI, яке приймає SSH з будь-якої адреси лише за ключем. Тести: `node --test infra/hosted/oci-launch-retry.test.mjs`.
+
 ## Запуск
 
-З кореня Server на VM:
+На свіжій Ubuntu VM, x86-64 або ARM64, достатньо checkout Server і одного скрипта:
+
+```bash
+git clone --branch dev https://github.com/illya-klus/KinVue_Server.git
+cd KinVue_Server
+PUBLIC_HOST=kinvue.example.org ACME_EMAIL=operator@example.org bash infra/hosted/bootstrap-vm.sh
+```
+
+`bootstrap-vm.sh` ставить Docker Engine з Compose, додає 4 ГБ swap, робить сусідній checkout Client з `main`, створює `~/kinvue-hosted.env` з правами `0600` і викликає `deploy.sh`. Паролі, токени й RSA ключ він генерує на VM через `openssl`. Наявний файл середовища скрипт не перезаписує, бо томи баз створені з цими секретами. `--env-only` лише створює файл. Без `GOOGLE_CLIENT_ID` у середовищі запуску скрипт пише заглушку: Auth стартує, а Google-вхід не працює, доки оператор не впише чинний ідентифікатор.
+
+З 2026-12-14 демо працює на запасному хості: VM Azure for Students `Standard_B2as_v2` з 2 vCPU і 8 ГБ RAM у Sweden Central. Стек і ці кроки ті самі, у мережі VM відкриті TCP 80 і 443. Перша збірка образів на Premium SSD P10 тривала близько 30 хвилин; на Standard SSD крок `pnpm deploy` для Auth не завершився за сім хвилин.
+
+Якщо файл середовища вже готовий, з кореня Server на VM:
 
 ```bash
 bash infra/hosted/deploy.sh /absolute/path/to/kinvue-hosted.env

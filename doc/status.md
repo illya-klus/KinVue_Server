@@ -6,6 +6,8 @@
 
 Підготовлено конфігурацію для Oracle Always Free з Server `dev` та Client `main`. [Runbook](runbooks/oracle-always-free.md) описує міграції, HTTPS, прямий ingress до Rooms WebSocket і підписані медіазапити до S3. Очікуємо доступ до OCI для розгортання й перевірки публічного URL.
 
+OCI у Frankfurt відповів Out of host capacity в усіх зонах. Додано `infra/hosted/oci-launch-retry.mjs`, який повторює створення VM. Проти OCI його ще не запускали: потрібен API ключ оператора, VM в OCI немає. Демо розгорнуто на VM Azure for Students у Sweden Central: `https://kinvue-demo.swedencentral.cloudapp.azure.com`. `infra/hosted/bootstrap-vm.sh` підняв увесь стек; контейнери healthy, HTTPS, Gateway, WebSocket Rooms і приватне S3 відповідають ззовні як очікується. 2026-12-15 демо перезібрано з кодом Server `dev` на `05c21a4` і Client `main` на `efcaec1` (інтерфейс R3); після нових комітів VM треба перезбирати вручну. Файл середовища демо лежить в Azure Key Vault (`infra/hosted/keyvault-env.sh`). Тікети розгортання KIN-285, KIN-286, KIN-295, KIN-302, KIN-305, KIN-314 і KIN-347 закрито рішенням оператора; CDN, тега `v0.1.0-mvp`, запису вендора в рішенні 0015 і резервних копій немає. Не перевірено з браузера: реєстрацію, вхід, upload і транскодування, HLS та синхронізацію кімнати. Перший admin на демо — службовий акаунт `kinvue_admin` (2026-12-15), каталог порожній, `GOOGLE_CLIENT_ID` — заглушка. Кредиту Azure вистачить приблизно на п'ять тижнів; автоповтор OCI не запущено.
+
 ## Поточний зріз — 2026-11-27
 
 Jira показує призначені Богдану задачі в усіх спринтах. Історичні розділи нижче описують попередню роботу, а актуальні PR та блокери наведено тут.
